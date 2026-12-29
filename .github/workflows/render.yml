@@ -1,0 +1,47 @@
+name: render
+on:
+  workflow_dispatch:
+    inputs:
+      mode: {description: "preview (360p) atau final (720p)", type: choice, options: [preview, final], default: preview}
+env:
+  MODEL: sherpa-onnx-supertonic-3-tts-int8-2026-05-11
+jobs:
+  suara:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          pip install sherpa-onnx soundfile numpy
+          curl -sfL https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/$MODEL.tar.bz2 | tar xj
+          python suara.py $MODEL
+      - uses: actions/upload-artifact@v4
+        with: {name: suara, path: "suara.wav\nwaktu.json\nteks.ass"}
+  gambar:
+    needs: suara
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      matrix:
+        chunk: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: suara}
+      - run: sudo apt-get update && sudo apt-get install -y blender python3-numpy
+      - run: blender -b --python-exit-code 1 -P adegan.py -- --chunk ${{ matrix.chunk }} --of 40 --mode ${{ inputs.mode }} > log.txt || (tail -40 log.txt; exit 1)
+      - uses: actions/upload-artifact@v4
+        with: {name: "frames-${{ matrix.chunk }}", path: frames, retention-days: 3}
+  gabung:
+    needs: gambar
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {name: suara}
+      - uses: actions/download-artifact@v4
+        with: {pattern: "frames-*", path: frames, merge-multiple: true}
+      - run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu
+          ffmpeg -framerate 12 -i frames/%06d.jpg -i suara.wav -vf "scale=1280:720,ass=teks.ass" -c:v libx264 -crf 20 -pix_fmt yuv420p -r 24 -c:a aac -shortest episode1.mp4
+      - uses: actions/upload-artifact@v4
+        with: {name: episode1, path: "episode1.mp4\nteks.ass"}
